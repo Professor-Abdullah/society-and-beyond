@@ -25,6 +25,12 @@ export interface Taxonomy {
   boards: Named[];
 }
 
+/** Departments for a program; standalone departments (no program) are always selectable. Alphabetical. */
+export function departmentsFor(all: Department[], programId?: string | null): Department[] {
+  return all.filter((d) => !programId || !d.degree_program_id || d.degree_program_id === programId)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /** Academic structure is small and changes rarely: fetched once and cached for 10 minutes. */
 export function useTaxonomy() {
   return useQuery({
@@ -36,7 +42,7 @@ export function useTaxonomy() {
       const [levels, programs, departments, semesters, subjects, categories, years, colleges, universities, boards] = await Promise.all([
         q('education_levels', 'id, name, slug, description, uses_semesters, uses_university, sort_order', 'sort_order'),
         q('degree_programs', 'id, name, slug, education_level_id, short_name, duration_terms', 'sort_order'),
-        q('departments', 'id, name, slug, degree_program_id, description', 'sort_order'),
+        q('departments', 'id, name, slug, degree_program_id, description', 'name'),
         q('semesters', 'id, name, slug, education_level_id, number', 'number'),
         q('subjects', 'id, name, slug, education_level_id, department_id, semester_id, code'),
         q('resource_categories', 'id, name, slug, sort_order', 'sort_order'),

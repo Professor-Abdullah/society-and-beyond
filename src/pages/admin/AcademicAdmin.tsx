@@ -2,6 +2,7 @@ import { useTaxonomy } from '@/hooks/data';
 import { PageHeader, Spinner } from '@/components/ui';
 import { RequirePermission } from '@/components/Guards';
 import { CrudTable } from './CrudTable';
+import { DepartmentImport } from './DepartmentImport';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
 
@@ -58,6 +59,7 @@ export function ProgramsAdmin() {
   return (
     <RequirePermission perm="academic.manage">
       <PageHeader title="Departments & Programs" description="Education levels, degree programs (FA, FSc, BS, ADP…) and departments." />
+      <DepartmentImport />
       <div className="space-y-6">
         <CrudTable table="departments" title="Departments" orderBy="sort_order" columns={[
           { key: 'name', label: 'Department', required: true }, { key: 'degree_program_id', label: 'Degree program', type: 'select', options: programs.data },

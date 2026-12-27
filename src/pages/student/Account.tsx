@@ -3,7 +3,9 @@ import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase, friendlyError } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
-import { useTaxonomy } from '@/hooks/data';
+import { departmentsFor, useTaxonomy } from '@/hooks/data';
+import { SearchSelect } from '@/components/SearchSelect';
+import { CollegePicker } from '@/components/CollegePicker';
 import { RESOURCE_CARD_SELECT, type Resource } from '@/lib/types';
 import { formatDate, formatDateTime } from '@/lib/format';
 import { ResourceGrid } from '@/components/resources';
@@ -71,15 +73,32 @@ function ProfileForm() {
     await supabase.from('profiles').update({ avatar_url: url }).eq('id', profile.id);
     await refreshProfile(); toast('success', 'Profile picture updated');
   };
+  const setField = (k: string, v: string) => {
+    setF((prev) => {
+      const next = { ...prev, [k]: v };
+      const prog = t.programs.find((p) => p.id === next.degree_program_id);
+      if (k === 'education_level_id') {
+        if (prog && prog.education_level_id !== v) next.degree_program_id = '';
+        const sem = t.semesters.find((s) => s.id === next.semester_id);
+        if (sem && sem.education_level_id !== v) next.semester_id = '';
+      }
+      const dept = t.departments.find((d) => d.id === next.department_id);
+      if (dept?.degree_program_id && next.degree_program_id && dept.degree_program_id !== next.degree_program_id) next.department_id = '';
+      return next;
+    });
+  };
+  const search = (k: string, label: string, opts: { id: string; name: string; city?: string | null }[]) => (
+    <SearchSelect id={k} label={label} value={f[k] ?? ''} options={opts.map((o) => ({ id: o.id, name: o.name, hint: o.city }))} onChange={(v) => setField(k, v)} placeholder={'Search '+label.toLowerCase()+'…'} />
+  );
   const sel = (k: string, label: string, opts: { id: string; name: string }[]) => (
     <div><label className="label" htmlFor={k}>{label}</label>
-      <select id={k} className="input" value={f[k] ?? ''} onChange={(e) => setF({ ...f, [k]: e.target.value })}>
+      <select id={k} className="input" value={f[k] ?? ''} onChange={(e) => setField(k, e.target.value)}>
         <option value="">Not set</option>{opts.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
       </select></div>
   );
 
   return (
-    <form onSubmit={save} className="card max-w-3xl space-y-5 p-6">
+    <form onSubmit={save} className="card max-w-3xl space-y-5 p-4 sm:p-6">
       <div className="flex items-center gap-4">
         {profile.avatar_url ? <img src={profile.avatar_url} alt="" className="h-16 w-16 rounded-full object-cover" /> :
           <div className="flex h-16 w-16 items-center justify-center rounded-full bg-surface font-serif text-xl text-navy" aria-hidden>{(profile.full_name || 'S')[0]}</div>}
@@ -92,15 +111,15 @@ function ProfileForm() {
         <div><label className="label" htmlFor="em">Email</label><input id="em" className="input" value={user?.email ?? ''} disabled /></div>
         {sel('education_level_id', 'Education level', t.levels)}
         {level && !level.uses_university && sel('board_id', 'Board', t.boards)}
-        {level?.uses_university && sel('university_id', 'University', t.universities)}
-        {sel('college_id', 'College', t.colleges.filter((c) => !f.university_id || c.university_id === f.university_id))}
-        {sel('degree_program_id', 'Degree program / group', t.programs.filter((p) => !f.education_level_id || p.education_level_id === f.education_level_id))}
-        {level?.uses_semesters && sel('department_id', 'Department', t.departments.filter((d) => !f.degree_program_id || d.degree_program_id === f.degree_program_id))}
+        {level?.uses_university && search('university_id', 'University', t.universities)}
+        <CollegePicker colleges={t.colleges.filter((c) => !f.university_id || !c.university_id || c.university_id === f.university_id)} value={f.college_id ?? ''} onChange={(v) => setField('college_id', v)} />
+        {search('degree_program_id', 'Degree program / group', t.programs.filter((p) => !f.education_level_id || p.education_level_id === f.education_level_id))}
+        {level?.uses_semesters && search('department_id', 'Department', departmentsFor(t.departments, f.degree_program_id))}
         {sel('semester_id', 'Semester / Class', t.semesters.filter((s) => !f.education_level_id || s.education_level_id === f.education_level_id))}
       </div>
       <p className="text-xs">Registered {formatDate(profile.created_at)}. Your academic details help us show relevant resources and notifications.</p>
       <ErrorBox error={err} />
-      <button className="btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save profile'}</button>
+      <button className="btn-primary w-full sm:w-auto" disabled={busy}>{busy ? 'Saving…' : 'Save profile'}</button>
     </form>
   );
 }

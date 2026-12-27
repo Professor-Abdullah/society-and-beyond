@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { supabase, friendlyError } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
-import { useTaxonomy } from '@/hooks/data';
+import { departmentsFor, useTaxonomy } from '@/hooks/data';
 import { REQUEST_TYPES } from '@/lib/types';
 import { formatDate, formatDateTime } from '@/lib/format';
 import { EmptyState, ErrorBox, Field, PageHeader, Spinner, StatusBadge, useToast } from '@/components/ui';
@@ -134,7 +134,7 @@ function RequestForm() {
         </select>)}</Field>
       <div className="grid gap-4 sm:grid-cols-2">
         {sel('education_level_id', 'Education level', t.levels)}
-        {sel('department_id', 'Department', t.departments)}
+        {sel('department_id', 'Department', departmentsFor(t.departments))}
         {sel('semester_id', 'Semester / Class', t.semesters.filter((s) => !f.education_level_id || s.education_level_id === f.education_level_id))}
         {sel('subject_id', 'Subject', t.subjects.filter((s) => (!f.department_id || s.department_id === f.department_id) && (!f.education_level_id || !s.education_level_id || s.education_level_id === f.education_level_id)))}
       </div>

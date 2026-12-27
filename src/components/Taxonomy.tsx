@@ -1,4 +1,5 @@
-import type { Taxonomy } from '@/hooks/data';
+import { departmentsFor, type Taxonomy } from '@/hooks/data';
+import { SearchSelect } from './SearchSelect';
 import type { ResourceFilters } from './resources';
 
 /** Dependent academic selects (level → program → department → semester → subject). Data comes from the database. */
@@ -7,7 +8,8 @@ export function AcademicFilters({ tax, value, onChange, show = ['level', 'progra
 }) {
   const programs = tax.programs.filter((p) => !value.level || p.education_level_id === value.level);
   const programIds = new Set(programs.map((p) => p.id));
-  const departments = tax.departments.filter((d) => (value.program ? d.degree_program_id === value.program : !value.level || (d.degree_program_id && programIds.has(d.degree_program_id))));
+  const departments = value.program ? departmentsFor(tax.departments, value.program)
+    : departmentsFor(tax.departments).filter((d) => !value.level || !d.degree_program_id || programIds.has(d.degree_program_id));
   const semesters = tax.semesters.filter((s) => !value.level || s.education_level_id === value.level);
   const subjects = tax.subjects.filter((s) =>
     (!value.level || s.education_level_id === value.level || (s.department_id && departments.some((d) => d.id === s.department_id)))
@@ -36,7 +38,7 @@ export function AcademicFilters({ tax, value, onChange, show = ['level', 'progra
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
       {sel('level', 'Education level', tax.levels)}
       {sel('program', 'Degree program', programs)}
-      {sel('department', 'Department', departments)}
+      {show.includes('department') && <SearchSelect id="f-department" label="Department" clearLabel="All" placeholder="All departments" value={value.department ?? ''} options={departments} onChange={(v) => set('department', v)} />}
       {sel('semester', 'Semester / Class', semesters)}
       {sel('subject', 'Subject', subjects)}
       {sel('category', 'Resource type', tax.categories)}

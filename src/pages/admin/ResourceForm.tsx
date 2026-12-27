@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { z } from 'zod';
-import { useTaxonomy } from '@/hooks/data';
+import { SearchSelect } from '@/components/SearchSelect';
+import { departmentsFor, useTaxonomy } from '@/hooks/data';
 import type { Resource } from '@/lib/types';
 import { ErrorBox, Field, Spinner } from '@/components/ui';
 
@@ -46,7 +47,7 @@ export function ResourceForm({ value, onChange, errors = {}, error }: {
       </select>)}</Field>
   );
   const programs = t.programs.filter((p) => !value.education_level_id || p.education_level_id === value.education_level_id);
-  const departments = t.departments.filter((d) => !value.degree_program_id || d.degree_program_id === value.degree_program_id);
+  const departments = departmentsFor(t.departments, value.degree_program_id);
   const semesters = t.semesters.filter((s) => !value.education_level_id || s.education_level_id === value.education_level_id);
   const subjects = t.subjects.filter((s) => (!value.department_id || s.department_id === value.department_id)
     && (!value.semester_id || !s.semester_id || s.semester_id === value.semester_id)
@@ -64,7 +65,7 @@ export function ResourceForm({ value, onChange, errors = {}, error }: {
         {level?.uses_university && sel('university_id', 'University', t.universities)}
         {(level?.uses_university || !level) && sel('college_id', 'College', t.colleges.filter((c) => !value.university_id || c.university_id === value.university_id))}
         {sel('degree_program_id', 'Degree program / group', programs)}
-        {sel('department_id', 'Department', departments)}
+        <SearchSelect id="rf-department" label="Department" clearLabel="Not specific" placeholder="Search departments…" value={value.department_id ?? ''} options={departments} onChange={(v) => set('department_id', v)} />
         {sel('semester_id', level?.uses_semesters ? 'Semester' : 'Class / Year', semesters)}
         {sel('subject_id', 'Subject', subjects)}
       </div>
