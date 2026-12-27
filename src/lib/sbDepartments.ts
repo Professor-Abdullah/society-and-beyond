@@ -1,4 +1,4 @@
-/** S&B department seed list (import dataset only; Supabase `departments` remains the source of truth). */
+/** S&B department seed list (53 departments + Sociology and Criminology, 55 entries) (import dataset only; Supabase `departments` remains the source of truth). */
 export const SB_DEPARTMENTS: string[] = [
   'Applied Psychology', 'Arabic', 'Biochemistry', 'Biotechnology', 'Botany', 'Business and Information Technology',
   'Business Administration', 'Business Education', 'Chemistry', 'Clinical Psychology', 'Communication Studies',
@@ -8,13 +8,15 @@ export const SB_DEPARTMENTS: string[] = [
   'Health and Physical Education', 'History and Pakistan Studies', 'Home Economics', 'Information Management',
   'Information Technology', 'Islamic Studies', 'Journalism Studies', 'Languages and Linguistics', 'Law', 'Mathematics',
   'Persian', 'Philosophy', 'Physics', 'Political Science', 'Public Relations', 'Quality and Technology Management',
-  'Science Education', 'Social and Cultural Studies', 'Social Work', 'Software Engineering', 'Solid State Physics',
+  'Science Education', 'Social and Cultural Studies', 'Sociology', 'Criminology', 'Social Work', 'Software Engineering', 'Solid State Physics',
   'Special Education', 'Statistical Sciences', 'Technology Education', 'Urdu Language and Literature', 'Zoology',
 ];
 
 /** Descriptions record the Social and Cultural Studies association without needing a schema change. */
 export const SB_DEPARTMENT_NOTES: Record<string, string> = {
   'Social and Cultural Studies': 'Includes Sociology, Criminology and Gender Studies.',
+  Sociology: 'Associated with Social and Cultural Studies.',
+  Criminology: 'Associated with Social and Cultural Studies.',
   'Gender Studies': 'Associated with Social and Cultural Studies.',
 };
 

@@ -1,19 +1,21 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SB_DEPARTMENTS, planDepartmentImport } from '../../src/lib/sbDepartments.ts';
 import { decide, filterCandidates, validateInput, allowedOrigin } from '../../api/_college.ts';
 
-test('seed has 53 unique departments', () => {
-  assert.equal(SB_DEPARTMENTS.length, 53);
-  assert.equal(new Set(SB_DEPARTMENTS.map((d) => d.toLowerCase())).size, 53);
+test('seed has 55 unique departments', () => {
+  assert.equal(SB_DEPARTMENTS.length, 55);
+  assert.equal(new Set(SB_DEPARTMENTS.map((d) => d.toLowerCase())).size, 55);
 });
 test('import adds only missing departments, preserves existing, avoids duplicate Gender Studies', () => {
   const existing = [{ name: 'Computer Science', slug: 'computer-science' }, { name: 'gender  studies', slug: 'gender-studies' }, { name: 'Custom Dept', slug: 'custom' }];
   const { missing, present } = planDepartmentImport(existing);
   assert.equal(present.length, 2);
-  assert.equal(missing.length, 51);
+  assert.equal(missing.length, 53);
   assert.ok(!missing.some((m) => m.name === 'Gender Studies' || m.name === 'Computer Science'));
   assert.ok(missing.find((m) => m.name === 'Social and Cultural Studies')?.description?.includes('Criminology'));
+  for (const n of ['Sociology', 'Criminology']) assert.ok(missing.find((m) => m.name === n)?.description?.includes('Social and Cultural Studies'));
+  assert.equal(SB_DEPARTMENTS.filter((d) => d === 'Gender Studies').length, 1);
 });
 test('import is idempotent (second run adds nothing)', () => {
   const first = planDepartmentImport([]);

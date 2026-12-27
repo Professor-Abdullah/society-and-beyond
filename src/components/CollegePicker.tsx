@@ -19,15 +19,16 @@ export function CollegePicker({ colleges, value, onChange }: { colleges: College
   const [pick, setPick] = useState('');
   const options = colleges.map((c) => ({ id: c.id, name: c.name, hint: c.city }));
 
-  const verify = async (placeId?: string) => {
-    setBusy(true); setMsg(null);
+  const [canReview, setCanReview] = useState(false);
+  const verify = async (placeId?: string, mode?: 'review') => {
+    setBusy(true); setMsg(null); setCanReview(false);
     try {
       const { data } = await supabase.auth.getSession();
       const token = data.session?.access_token;
       if (!token) { setMsg({ kind: 'error', text: 'Please sign in again.' }); return; }
       const r = await fetch('/api/verify-college', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ name, city, placeId }),
+        body: JSON.stringify({ name, city, placeId, mode }),
       });
       const j = (await r.json().catch(() => null)) as Reply | null;
       if (!j) throw new Error('bad response');
@@ -41,9 +42,10 @@ export function CollegePicker({ colleges, value, onChange }: { colleges: College
         setAdding(false); setCands([]); setMsg({ kind: 'ok', text: j.message ?? 'Pending Approval' });
       } else {
         setMsg({ kind: 'error', text: j.message ?? 'College verification is temporarily unavailable. Please try again later.' });
+        setCanReview(j.status === 'unavailable' || j.status === 'not_found');
       }
     } catch {
-      setMsg({ kind: 'error', text: 'College verification is temporarily unavailable. Please try again later.' });
+      setMsg({ kind: 'error', text: 'College verification is temporarily unavailable. Please try again later.' }); setCanReview(true);
     } finally { setBusy(false); }
   };
 
@@ -80,6 +82,7 @@ export function CollegePicker({ colleges, value, onChange }: { colleges: College
             {cands.length > 0
               ? <button type="button" className="btn-primary" disabled={busy || !pick} onClick={() => verify(pick)}>{busy ? 'Saving…' : 'Confirm campus'}</button>
               : <button type="button" className="btn-primary" disabled={busy || name.trim().length < 6 || city.trim().length < 2} onClick={() => verify()}>{busy ? 'Verifying…' : 'Verify College'}</button>}
+            {canReview && <button type="button" className="btn-secondary" disabled={busy} onClick={() => verify(undefined, 'review')}>Submit for Admin Review</button>}
             <button type="button" className="btn-secondary" onClick={() => { setAdding(false); setCands([]); }}>Cancel</button>
           </div>
           <p className="text-xs">Matched using Google Maps. A Google Maps listing is not proof of Punjab University affiliation.</p>

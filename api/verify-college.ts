@@ -38,7 +38,7 @@ export default async function handler(req: Req, res: Res) {
   if (!who) return res.status(503).json(UNAVAILABLE);
   if (!who.ok) return res.status(401).json({ status: 'error', message: 'Please sign in again.' });
 
-  const body = (typeof req.body === 'string' ? safeParse(req.body) : req.body) as { name?: unknown; city?: unknown; placeId?: unknown } | null;
+  const body = (typeof req.body === 'string' ? safeParse(req.body) : req.body) as { name?: unknown; city?: unknown; placeId?: unknown; mode?: unknown } | null;
   const input = validateInput(body?.name, body?.city);
   if (!input) return res.status(400).json({ status: 'invalid', message: 'Enter the full official college name and your city.' });
   const chosen = typeof body?.placeId === 'string' && /^[\w-]{10,200}$/.test(body.placeId) ? body.placeId : undefined;
@@ -53,6 +53,19 @@ export default async function handler(req: Req, res: Res) {
       if (hit) return res.status(200).json({ status: 'exists', college: hit });
     }
 
+    // Unverified fallback: needs no Google key or migration. Creates an admin-reviewed request only.
+    if (body?.mode === 'review') {
+      const r = await rest('resource_requests', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          title: `[UNVERIFIED] College addition: ${input.name} (${input.city})`.slice(0, 200),
+          description: `UNVERIFIED student submission, not checked against any external source. Name: ${input.name}. City: ${input.city}. Affiliation is unconfirmed. An administrator should verify it and, if valid, add it under Universities & Colleges.`,
+          request_type: 'other',
+        }),
+      });
+      if (!r.ok) return res.status(503).json({ status: 'error', message: 'Could not submit your request. Please try again later.' });
+      return res.status(200).json({ status: 'pending', message: 'Pending Approval: your unverified college was sent to an administrator for review.' });
+    }
     // 2. Verification needs the Google key and the persistent quota function.
     const gkey = process.env.GOOGLE_MAPS_API_KEY;
     if (!gkey) return res.status(503).json(UNAVAILABLE);
