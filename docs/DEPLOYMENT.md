@@ -45,7 +45,7 @@ The migrations create every table, RLS policy, function, trigger, storage bucket
 4. Verify in the SQL Editor:
 
 ```sql
-select count(*) from pg_tables where schemaname = 'public';                       -- 48 tables
+select count(*) from pg_tables where schemaname = 'public';                       -- 49 tables
 select tablename from pg_tables where schemaname = 'public' and not rowsecurity;  -- must return 0 rows
 select id, public from storage.buckets order by id;                                -- 7 buckets
 select jobname, schedule from cron.job;                                            -- 3 jobs (if pg_cron)

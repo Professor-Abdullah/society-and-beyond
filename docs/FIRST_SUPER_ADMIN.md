@@ -5,7 +5,7 @@ This takes about 10 minutes. You need access to the Supabase Dashboard of the pr
 ## Why `/admin` currently sends you to the login page
 
 - Signed out: `/admin` always redirects to `/login?next=%2Fadmin`. This is intended.
-- Signed in: the app loads your roles from `public.user_roles`. On the current project (`ujbevalgyeejxhpwbzao`) the **database schema has not been installed yet**. Every table returns `PGRST205 Could not find the table`, so no account can have a staff role.
+- Signed in: the app loads your roles from `public.user_roles`. The full schema (migrations 0001–0017) is installed on the current project (`htaiduwyqrmkepenliix`), so after you register, confirm your email and run the bootstrap below, staff roles load normally.
 - After the fix in this update, the app shows *"The database schema is not installed on this Supabase project yet"* instead of silently redirecting. Students see *"Dashboard access is for S&B staff"*.
 
 ## Step 1. Install the database schema (once)
@@ -16,14 +16,14 @@ Pick one option.
 1. Run `npm run setup:sql`. This regenerates `supabase/setup/install.sql` from the migrations.
 2. Supabase Dashboard → **SQL Editor** → **New query**.
 3. Open `supabase/setup/install.sql`, copy all of it, paste it and click **Run**.
-4. The last result row must show `tables = 48` and `tables_without_rls = 0`.
+4. The last result row must show `tables = 49` and `tables_without_rls = 0`.
 
 The script runs in one transaction: if anything fails, nothing is applied and you can retry after fixing the cause. It refuses to run a second time on an installed project.
 
 **Option B: Supabase CLI**
 ```bash
 npx supabase login
-npx supabase link --project-ref ujbevalgyeejxhpwbzao
+npx supabase link --project-ref htaiduwyqrmkepenliix
 npx supabase db push
 ```
 

@@ -20,7 +20,7 @@ test('install.sql is up to date with supabase/migrations', () => {
 test('install.sql installs the full schema on an empty project and refuses a second run', async () => {
   const db = await createDb({ migrations: false });
   await db.exec(bundle);
-  assert.equal(await n(db, `select count(*) n from pg_tables where schemaname = 'public'`), 48);
+  assert.equal(await n(db, `select count(*) n from pg_tables where schemaname = 'public'`), 49);
   assert.equal(await n(db, `select count(*) n from pg_tables where schemaname = 'public' and not rowsecurity`), 0);
   assert.equal(await n(db, `select count(*) n from public.roles`), 5);
   await assert.rejects(db.exec(bundle), /Install aborted, nothing was changed.*table\/view public\.user_roles/s);

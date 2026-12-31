@@ -25,6 +25,25 @@ function Shell({ title, children, footer }: { title: string; children: React.Rea
   );
 }
 
+/** Masks an address like "ab****@gmail.com" so confirmation screens never print the full email. */
+function maskEmail(email: string): string {
+  const [name, domain] = email.split('@');
+  if (!domain) return email;
+  const head = name.slice(0, 2);
+  return `${head}${'•'.repeat(Math.max(name.length - 2, 2))}@${domain}`;
+}
+/** Maps Supabase Auth errors (signup, resend, recovery, password update) to friendly messages. */
+function authErrorMessage(error: { message: string; code?: string; status?: number }): string {
+  if (error.status === 429 || error.code === 'over_email_send_rate_limit' || /rate limit|too many/i.test(error.message))
+    return 'Too many requests. Please wait a few minutes and try again.';
+  if (/fetch|network|Failed to fetch/i.test(error.message))
+    return 'Could not reach the server. Check your internet connection and try again.';
+  if (/already registered/i.test(error.message))
+    return 'An account with this email already exists. Try signing in, or reset your password.';
+  if (/password/i.test(error.message) && /weak|at least|should contain/i.test(error.message))
+    return 'Use a stronger password: at least 8 characters with a letter and a number.';
+  return 'We could not complete that request. Please try again in a moment.';
+}
 /** Maps Supabase Auth errors to clear messages without revealing whether an account exists. */
 function loginErrorMessage(error: { message: string; code?: string; status?: number }): string {
   if (error.code === 'email_not_confirmed' || /confirm/i.test(error.message)) return 'Please verify your email first. Open the confirmation link we sent to your inbox, then sign in.';
@@ -56,7 +75,7 @@ export function LoginPage() {
   const signingIn = Boolean(user) && loading;
   return (
     <Shell title="Sign in" footer={<>New to S&amp;B? <Link className="font-medium text-navy underline" to="/register">Create a student account</Link></>}>
-      {params.get('verified') && <p className="mb-4 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Email verified. You can sign in now.</p>}
+      {params.get('verified') && <p className="mb-4 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Your email was verified. You can sign in now.</p>}
       {next?.startsWith('/admin') && !user && <p className="mb-4 rounded-lg bg-surface px-3 py-2 text-sm text-navy" role="status">Sign in with a staff account to open the dashboard.</p>}
       {next && !next.startsWith('/admin') && !user && <p className="mb-4 rounded-lg bg-surface px-3 py-2 text-sm text-navy" role="status">Please sign in to continue.</p>}
       {accessError && <div className="mb-4"><ErrorBox error={accessError} /></div>}
@@ -97,11 +116,37 @@ export function RegisterPage() {
       options: { data: { full_name: p.data.full_name }, emailRedirectTo: `${window.location.origin}/login?verified=1` },
     });
     setBusy(false);
-    if (error) return setErr(error.message);
+    if (error) return setErr(authErrorMessage(error));
     setDone(true);
   };
+  const [cool, setCool] = useState(0);
+  useEffect(() => {
+    if (cool <= 0) return;
+    const t = setTimeout(() => setCool((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [cool]);
+  const resend = async () => {
+    if (cool > 0) return;
+    setBusy(true); setErr(null);
+    const { error } = await supabase.auth.resend({ type: 'signup', email: form.email, options: { emailRedirectTo: `${window.location.origin}/login?verified=1` } });
+    setBusy(false);
+    if (error) return setErr(authErrorMessage(error));   // never claim success when Supabase failed
+    setCool(60);
+  };
   if (done) {
-    return <Shell title="Check your email"><p className="text-sm">We sent a verification link to <strong>{form.email}</strong>. Open it to activate your account, then sign in.</p></Shell>;
+    return (
+      <Shell title="Verify your email address" footer={<Link className="underline" to="/login">Back to Login</Link>}>
+        <p className="text-sm">Please check your inbox and follow the verification link to activate your S&amp;B account. If you cannot find the email, check your spam folder.</p>
+        <p className="mt-3 rounded-lg bg-surface px-3 py-2 text-center text-sm text-navy">Sent to <strong>{maskEmail(form.email)}</strong></p>
+        <ErrorBox error={err} />
+        <div className="mt-4 space-y-2">
+          <button className="btn-primary w-full" onClick={resend} disabled={busy || cool > 0}>
+            {busy ? 'Sending…' : cool > 0 ? `Resend available in ${cool}s` : 'Resend Verification Email'}
+          </button>
+          <p className="text-center text-sm">Entered the wrong email? <Link className="font-medium text-navy underline" to="/register">Register again</Link>.</p>
+        </div>
+      </Shell>
+    );
   }
   return (
     <Shell title="Create a student account" footer={<>Already registered? <Link className="font-medium text-navy underline" to="/login">Sign in</Link></>}>
@@ -126,17 +171,27 @@ export function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [cool, setCool] = useState(0);
+  useEffect(() => {
+    if (cool <= 0) return;
+    const t = setTimeout(() => setCool((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [cool]);
   const submit = async (e: React.FormEvent) => {
-    e.preventDefault(); setBusy(true);
-    await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: `${window.location.origin}/reset-password` });
-    setBusy(false); setSent(true);   // same response whether or not the account exists
+    e.preventDefault(); setBusy(true); setErr(null);
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: `${window.location.origin}/reset-password` });
+    setBusy(false);
+    if (error) return setErr(authErrorMessage(error));   // success is only claimed when Supabase succeeded
+    setCool(60); setSent(true);
   };
   return (
     <Shell title="Reset your password" footer={<Link className="underline" to="/login">Back to sign in</Link>}>
-      {sent ? <p className="text-sm">If an account exists for <strong>{email}</strong>, a reset link has been sent.</p> : (
+      {sent ? <p className="text-sm">If an account exists for <strong>{maskEmail(email.trim())}</strong>, a reset link has been sent.</p> : (
         <form onSubmit={submit} className="space-y-4">
           <Field label="Email">{(id) => <input id={id} className="input" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />}</Field>
-          <button className="btn-primary w-full" disabled={busy}>Send reset link</button>
+          <ErrorBox error={err} />
+          <button className="btn-primary w-full" disabled={busy || cool > 0}>{busy ? 'Sending…' : cool > 0 ? `Please wait ${cool}s` : 'Send reset link'}</button>
         </form>
       )}
     </Shell>
@@ -166,8 +221,8 @@ export function ResetPasswordPage() {
     setBusy(true); setErr(null);
     const { error } = await supabase.auth.updateUser({ password: pw });
     setBusy(false);
-    if (error) return setErr(error.message);
-    nav('/account', { replace: true });
+    if (error) return setErr(authErrorMessage(error));
+    nav('/login?verified=1', { replace: true });   // back to sign-in with the new password
   };
   return (
     <Shell title="Choose a new password">

@@ -64,7 +64,7 @@ commit;
 -- make the new tables visible to the API immediately
 notify pgrst, 'reload schema';
 
--- Quick check (should return 48 and 0):
+-- Quick check (should return 49 and 0):
 select (select count(*) from pg_tables where schemaname = 'public') as tables,
        (select count(*) from pg_tables where schemaname = 'public' and not rowsecurity) as tables_without_rls;
 `;
@@ -106,4 +106,34 @@ select has_table_privilege('anon', 'public.education_levels', 'select')         
   writeFileSync(join(root, 'supabase', 'setup', 'upgrade-0015.sql'), upgrade);
   console.log('Wrote supabase/setup/upgrade-0015.sql');
 }
-console.log(`Preflight guards: ${tables.length} tables, ${views.length} views, ${functions.length} functions, ${authTriggers.length} auth triggers, ${storagePolicies.length} storage policies, ${buckets.length} buckets`);
+// Multi-migration upgrade bundle (0015 onward) so an upgraded project ends up byte-identical in
+// privileges and objects to a fresh full install. Overrides the single-migration file above.
+{
+  const ups = files.filter((f) => f >= '20250101000015');
+  const upgrade = `-- S&B upgrade bundle: migrations ${ups.map((f) => f.split('_')[0]).join(', ')}
+-- For projects installed from an earlier install.sql (migrations 0001-0014).
+-- Paste into Supabase Dashboard -> SQL Editor and Run. Idempotent: safe to run more than once.
+-- Adds privileges, functions and additive tables only. It deletes no data and keeps every existing
+-- role assignment (it only adds a profile + student role to accounts that have none).
+begin;
+do $$ begin
+  if to_regclass('public.user_roles') is null or to_regprocedure('public.bootstrap_super_admin(text)') is null then
+    raise exception 'Prerequisite missing: install the base schema first (supabase/setup/install.sql). Nothing was changed.';
+  end if;
+end $$;
+${ups.map((f) => readFileSync(join(dir, f), 'utf8').trim()).join('\n')}
+create schema if not exists supabase_migrations;
+create table if not exists supabase_migrations.schema_migrations (version text primary key, statements text[], name text);
+insert into supabase_migrations.schema_migrations (version, name) values
+${ups.map((f) => `  ('${f.split('_')[0]}', '${f.replace(/^\d+_/, '').replace(/\.sql$/, '')}')`).join(',\n')}
+on conflict (version) do nothing;
+commit;
+-- Verification (expected: true, true, false, 0):
+select has_table_privilege('anon', 'public.education_levels', 'select')          as anon_reads_public_data,
+       has_table_privilege('authenticated', 'public.user_roles', 'select')       as users_read_own_roles,
+       has_column_privilege('authenticated', 'public.profiles', 'status', 'update') as users_can_change_status,
+       (select count(*) from auth.users u where not exists (select 1 from public.user_roles ur where ur.user_id = u.id)) as accounts_without_role;
+`;
+  writeFileSync(join(root, 'supabase', 'setup', 'upgrade-0015.sql'), upgrade);
+  console.log(`Wrote supabase/setup/upgrade-0015.sql as a ${ups.length}-migration bundle`);
+}console.log(`Preflight guards: ${tables.length} tables, ${views.length} views, ${functions.length} functions, ${authTriggers.length} auth triggers, ${storagePolicies.length} storage policies, ${buckets.length} buckets`);

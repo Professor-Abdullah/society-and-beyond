@@ -78,8 +78,8 @@ async function main() {
   // ---------------------------------------------------------------- 1/2. unauthenticated
   const { data: s0 } = await anon.auth.getSession();
   const anonLounge = await anon.from('admin_messages').select('id').limit(1);
-  record('1. unauthenticated: no session; Admin Lounge data not readable', !s0.session && !anonLounge.error && anonLounge.data.length === 0,
-    anonLounge.error ? anonLounge.error.message : `${anonLounge.data.length} rows`);
+  record('1. unauthenticated: no session; Admin Lounge data not readable', !s0.session && (anonLounge.error ? anonLounge.error.code === '42501' : anonLounge.data.length === 0),
+    anonLounge.error ? `denied as expected (${anonLounge.error.code})` : `${anonLounge.data.length} rows`);
   const bad = await anon.auth.signInWithPassword({ email: process.env.SB_STUDENT_EMAIL ?? 'nobody.verify@example.invalid', password: 'definitely-wrong-password-1' });
   record('2. invalid credentials rejected', Boolean(bad.error), bad.error ? `${bad.error.code ?? ''} ${bad.error.message}` : 'signed in?!');
 

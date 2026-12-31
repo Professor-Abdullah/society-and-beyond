@@ -1,16 +1,14 @@
--- S&B upgrade: 20250101000015_explicit_grants_and_access.sql
--- For projects installed from an earlier install.sql (migrations 0001–0014).
--- Paste into Supabase Dashboard → SQL Editor and Run. Idempotent: safe to run more than once.
--- Changes privileges and functions only. It deletes no data and keeps every existing role assignment
--- (it only adds a profile + student role to accounts that have none).
+-- S&B upgrade bundle: migrations 20250101000015, 20250101000016, 20250101000017, 20250101000018
+-- For projects installed from an earlier install.sql (migrations 0001-0014).
+-- Paste into Supabase Dashboard -> SQL Editor and Run. Idempotent: safe to run more than once.
+-- Adds privileges, functions and additive tables only. It deletes no data and keeps every existing
+-- role assignment (it only adds a profile + student role to accounts that have none).
 begin;
-
 do $$ begin
   if to_regclass('public.user_roles') is null or to_regprocedure('public.bootstrap_super_admin(text)') is null then
     raise exception 'Prerequisite missing: install the base schema first (supabase/setup/install.sql). Nothing was changed.';
   end if;
 end $$;
-
 -- Platform-wide authentication / authorization reliability.
 --
 -- Problem: newer Supabase projects no longer grant table privileges to the API roles automatically.
@@ -265,14 +263,122 @@ end $$;
 
 -- make the new grants visible to the API immediately (no-op outside Supabase)
 notify pgrst, 'reload schema';
+-- Incremental, additive migration: persistent quota for Google college verification + Place ID storage.
+-- Safe to re-run. Apply with the Supabase SQL editor / CLI by someone with admin access.
+alter table public.colleges add column if not exists google_place_id text;
+create unique index if not exists colleges_google_place_id_key on public.colleges(google_place_id) where google_place_id is not null;
 
+create table if not exists public.college_verification_usage (
+  id bigint generated always as identity primary key,
+  user_id uuid not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists college_verification_usage_user_idx on public.college_verification_usage(user_id, created_at desc);
+create index if not exists college_verification_usage_day_idx on public.college_verification_usage(created_at desc);
+alter table public.college_verification_usage enable row level security;  -- no policies: only the function below can write
+
+-- Atomically reserves one Google request: 5 per user and 100 platform-wide per rolling day.
+create or replace function public.reserve_college_verification() returns text
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); n_user int; n_all int;
+begin
+  if uid is null then raise exception 'Not authenticated' using errcode = '42501'; end if;
+  perform pg_advisory_xact_lock(hashtext('college_verification'));
+  select count(*) into n_user from public.college_verification_usage where user_id = uid and created_at > now() - interval '1 day';
+  if n_user >= 5 then return 'user_limit'; end if;
+  select count(*) into n_all from public.college_verification_usage where created_at > now() - interval '1 day';
+  if n_all >= 100 then return 'global_limit'; end if;
+  insert into public.college_verification_usage(user_id) values (uid);
+  return 'ok';
+end $$;
+revoke all on function public.reserve_college_verification() from public, anon;
+grant execute on function public.reserve_college_verification() to authenticated;
+-- Seeds the 55 unique S&B selectable departments (src/lib/sbDepartments.ts) into the departments table.
+-- Idempotent: inserts only names not already present (normalized comparison), never updates or deletes
+-- existing rows, so IDs, programs and profile associations are preserved. Retry-safe.
+insert into public.departments (name, slug, description, sort_order)
+select v.name,
+       case when exists (select 1 from public.departments d2 where d2.slug = v.nslug) then v.nslug || '-dept' else v.nslug end,
+       v.note,
+       0
+from (
+  values
+    ('Applied Psychology', 'applied psychology', 'applied-psychology', null),
+    ('Arabic', 'arabic', 'arabic', null),
+    ('Biochemistry', 'biochemistry', 'biochemistry', null),
+    ('Biotechnology', 'biotechnology', 'biotechnology', null),
+    ('Botany', 'botany', 'botany', null),
+    ('Business and Information Technology', 'business and information technology', 'business-and-information-technology', null),
+    ('Business Administration', 'business administration', 'business-administration', null),
+    ('Business Education', 'business education', 'business-education', null),
+    ('Chemistry', 'chemistry', 'chemistry', null),
+    ('Clinical Psychology', 'clinical psychology', 'clinical-psychology', null),
+    ('Communication Studies', 'communication studies', 'communication-studies', null),
+    ('Computer Science', 'computer science', 'computer-science', null),
+    ('Data Science', 'data science', 'data-science', null),
+    ('Development Communication', 'development communication', 'development-communication', null),
+    ('Digital Media', 'digital media', 'digital-media', null),
+    ('Environmental Sciences', 'environmental sciences', 'environmental-sciences', null),
+    ('Earth and Environmental Sciences', 'earth and environmental sciences', 'earth-and-environmental-sciences', null),
+    ('Economics', 'economics', 'economics', null),
+    ('Education and Research', 'education and research', 'education-and-research', null),
+    ('English Studies', 'english studies', 'english-studies', null),
+    ('Food Sciences', 'food sciences', 'food-sciences', null),
+    ('French', 'french', 'french', null),
+    ('Gender Studies', 'gender studies', 'gender-studies', 'Associated with Social and Cultural Studies.'),
+    ('Geography', 'geography', 'geography', null),
+    ('Geology', 'geology', 'geology', null),
+    ('Hailey Banking And Finance', 'hailey banking and finance', 'hailey-banking-and-finance', null),
+    ('Hailey College of Commerce', 'hailey college of commerce', 'hailey-college-of-commerce', null),
+    ('Health and Physical Education', 'health and physical education', 'health-and-physical-education', null),
+    ('History and Pakistan Studies', 'history and pakistan studies', 'history-and-pakistan-studies', null),
+    ('Home Economics', 'home economics', 'home-economics', null),
+    ('Information Management', 'information management', 'information-management', null),
+    ('Information Technology', 'information technology', 'information-technology', null),
+    ('Islamic Studies', 'islamic studies', 'islamic-studies', null),
+    ('Journalism Studies', 'journalism studies', 'journalism-studies', null),
+    ('Languages and Linguistics', 'languages and linguistics', 'languages-and-linguistics', null),
+    ('Law', 'law', 'law', null),
+    ('Mathematics', 'mathematics', 'mathematics', null),
+    ('Persian', 'persian', 'persian', null),
+    ('Philosophy', 'philosophy', 'philosophy', null),
+    ('Physics', 'physics', 'physics', null),
+    ('Political Science', 'political science', 'political-science', null),
+    ('Public Relations', 'public relations', 'public-relations', null),
+    ('Quality and Technology Management', 'quality and technology management', 'quality-and-technology-management', null),
+    ('Science Education', 'science education', 'science-education', null),
+    ('Social and Cultural Studies', 'social and cultural studies', 'social-and-cultural-studies', 'Includes Sociology, Criminology and Gender Studies.'),
+    ('Sociology', 'sociology', 'sociology', 'Associated with Social and Cultural Studies.'),
+    ('Criminology', 'criminology', 'criminology', 'Associated with Social and Cultural Studies.'),
+    ('Social Work', 'social work', 'social-work', null),
+    ('Software Engineering', 'software engineering', 'software-engineering', null),
+    ('Solid State Physics', 'solid state physics', 'solid-state-physics', null),
+    ('Special Education', 'special education', 'special-education', null),
+    ('Statistical Sciences', 'statistical sciences', 'statistical-sciences', null),
+    ('Technology Education', 'technology education', 'technology-education', null),
+    ('Urdu Language and Literature', 'urdu language and literature', 'urdu-language-and-literature', null),
+    ('Zoology', 'zoology', 'zoology', null)
+) as v(name, nname, nslug, note)
+where not exists (
+  select 1 from public.departments d
+   where btrim(regexp_replace(regexp_replace(regexp_replace(regexp_replace(lower(d.name), '&', ' and ', 'g'), '[^a-z0-9]+', ' ', 'g'), '\s+', ' ', 'g'), ' ', '')) =
+         replace(v.nname, ' ', '')
+);
+-- Column- and table-level grants for objects introduced in 0016 so API column privileges match a
+-- fresh full install exactly, whichever install path (CLI migrations, install.sql or upgrade bundle)
+-- was used. Idempotent and additive; no RLS or policy is changed.
+grant select (google_place_id) on public.colleges to anon, authenticated;
+grant insert (google_place_id), update (google_place_id) on public.colleges to authenticated;
+grant all on public.college_verification_usage to service_role;
 create schema if not exists supabase_migrations;
 create table if not exists supabase_migrations.schema_migrations (version text primary key, statements text[], name text);
-insert into supabase_migrations.schema_migrations (version, name)
-values ('20250101000015', 'explicit_grants_and_access') on conflict (version) do nothing;
-
+insert into supabase_migrations.schema_migrations (version, name) values
+  ('20250101000015', 'explicit_grants_and_access'),
+  ('20250101000016', 'college_verification'),
+  ('20250101000017', 'sb_departments'),
+  ('20250101000018', 'college_place_grant')
+on conflict (version) do nothing;
 commit;
-
 -- Verification (expected: true, true, false, 0):
 select has_table_privilege('anon', 'public.education_levels', 'select')          as anon_reads_public_data,
        has_table_privilege('authenticated', 'public.user_roles', 'select')       as users_read_own_roles,

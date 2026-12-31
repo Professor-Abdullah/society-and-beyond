@@ -13,7 +13,7 @@ begin
    where n.nspname = 'public' and c.relname = any (array['academic_years', 'account_deletion_requests', 'admin_messages', 'admin_room_members', 'admin_rooms', 'announcement_attachments', 'announcements', 'audit_logs', 'boards', 'colleges', 'degree_programs', 'departments', 'discussion_messages', 'discussion_reads', 'discussion_replies', 'discussion_rooms', 'document_processing_logs', 'education_levels', 'feedback_messages', 'message_reports', 'moderation_actions', 'notification_preferences', 'notifications', 'permissions', 'platform_settings', 'profiles', 'rate_limit_hits', 'resource_approvals', 'resource_bookmarks', 'resource_categories', 'resource_downloads', 'resource_files', 'resource_reports', 'resource_request_responses', 'resource_requests', 'resource_versions', 'resource_views', 'resources', 'role_permissions', 'roles', 'security_events', 'semesters', 'subjects', 'universities', 'user_mutes', 'user_roles', 'watermark_jobs', 'watermark_presets', 'public_profiles']::text[]);
   select conflicts || coalesce(array_agg(distinct 'function public.' || p.proname), '{}') into conflicts
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-   where n.nspname = 'public' and p.proname = any (array['add_lounge_staff_to_room', 'admin_dashboard_stats', 'admin_list_users', 'admin_message_before_insert', 'analytics_daily', 'announcement_after_write', 'announcement_before_write', 'announcement_is_live', 'backfill_profiles', 'bootstrap_super_admin', 'can_post_discussion', 'delete_admin_message', 'deletion_request_before_insert', 'deliver_announcement', 'deliver_scheduled_announcements', 'discussion_message_before_insert', 'discussion_message_before_update', 'discussion_reply_after_insert', 'discussion_reply_before_insert', 'enforce_rate_limit', 'expire_moderation', 'export_my_data', 'feedback_anon_guard', 'feedback_rate_limit', 'get_my_access', 'guard_resource_update', 'guard_user_roles', 'handle_new_user', 'handle_user_email_change', 'has_permission', 'has_role', 'increment_download_count', 'is_admin_room_member', 'is_muted', 'is_staff', 'log_security_event', 'mark_all_notifications_read', 'moderate', 'moderation_rank_guard', 'my_permissions', 'notify', 'notify_resource_published', 'protect_profile_columns', 'prune_old_records', 'record_resource_view', 'report_message_guard', 'report_resource_guard', 'request_response_before_insert', 'resource_before_insert', 'resource_request_before_insert', 'resource_request_before_update', 'respond_to_request', 'role_rank', 'set_updated_at', 'slugify', 'sync_admin_room_membership', 'touch_last_seen', 'transition_resource', 'write_audit']::text[]);
+   where n.nspname = 'public' and p.proname = any (array['add_lounge_staff_to_room', 'admin_dashboard_stats', 'admin_list_users', 'admin_message_before_insert', 'analytics_daily', 'announcement_after_write', 'announcement_before_write', 'announcement_is_live', 'backfill_profiles', 'bootstrap_super_admin', 'can_post_discussion', 'delete_admin_message', 'deletion_request_before_insert', 'deliver_announcement', 'deliver_scheduled_announcements', 'discussion_message_before_insert', 'discussion_message_before_update', 'discussion_reply_after_insert', 'discussion_reply_before_insert', 'enforce_rate_limit', 'expire_moderation', 'export_my_data', 'feedback_anon_guard', 'feedback_rate_limit', 'get_my_access', 'guard_resource_update', 'guard_user_roles', 'handle_new_user', 'handle_user_email_change', 'has_permission', 'has_role', 'increment_download_count', 'is_admin_room_member', 'is_muted', 'is_staff', 'log_security_event', 'mark_all_notifications_read', 'moderate', 'moderation_rank_guard', 'my_permissions', 'notify', 'notify_resource_published', 'protect_profile_columns', 'prune_old_records', 'record_resource_view', 'report_message_guard', 'report_resource_guard', 'request_response_before_insert', 'reserve_college_verification', 'resource_before_insert', 'resource_request_before_insert', 'resource_request_before_update', 'respond_to_request', 'role_rank', 'set_updated_at', 'slugify', 'sync_admin_room_membership', 'touch_last_seen', 'transition_resource', 'write_audit']::text[]);
   select conflicts || coalesce(array_agg('trigger ' || t.tgname || ' on auth.users'), '{}') into conflicts
     from pg_trigger t where t.tgrelid = 'auth.users'::regclass and t.tgname = any (array['on_auth_user_created', 'on_auth_user_email_changed']::text[]);
   select conflicts || coalesce(array_agg('storage policy "' || policyname || '"'), '{}') into conflicts
@@ -2922,6 +2922,125 @@ end $$;
 -- make the new grants visible to the API immediately (no-op outside Supabase)
 notify pgrst, 'reload schema';
 
+-- =====================================================================
+-- 20250101000016_college_verification.sql
+-- =====================================================================
+-- Incremental, additive migration: persistent quota for Google college verification + Place ID storage.
+-- Safe to re-run. Apply with the Supabase SQL editor / CLI by someone with admin access.
+alter table public.colleges add column if not exists google_place_id text;
+create unique index if not exists colleges_google_place_id_key on public.colleges(google_place_id) where google_place_id is not null;
+
+create table if not exists public.college_verification_usage (
+  id bigint generated always as identity primary key,
+  user_id uuid not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists college_verification_usage_user_idx on public.college_verification_usage(user_id, created_at desc);
+create index if not exists college_verification_usage_day_idx on public.college_verification_usage(created_at desc);
+alter table public.college_verification_usage enable row level security;  -- no policies: only the function below can write
+
+-- Atomically reserves one Google request: 5 per user and 100 platform-wide per rolling day.
+create or replace function public.reserve_college_verification() returns text
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); n_user int; n_all int;
+begin
+  if uid is null then raise exception 'Not authenticated' using errcode = '42501'; end if;
+  perform pg_advisory_xact_lock(hashtext('college_verification'));
+  select count(*) into n_user from public.college_verification_usage where user_id = uid and created_at > now() - interval '1 day';
+  if n_user >= 5 then return 'user_limit'; end if;
+  select count(*) into n_all from public.college_verification_usage where created_at > now() - interval '1 day';
+  if n_all >= 100 then return 'global_limit'; end if;
+  insert into public.college_verification_usage(user_id) values (uid);
+  return 'ok';
+end $$;
+revoke all on function public.reserve_college_verification() from public, anon;
+grant execute on function public.reserve_college_verification() to authenticated;
+
+-- =====================================================================
+-- 20250101000017_sb_departments.sql
+-- =====================================================================
+-- Seeds the 55 unique S&B selectable departments (src/lib/sbDepartments.ts) into the departments table.
+-- Idempotent: inserts only names not already present (normalized comparison), never updates or deletes
+-- existing rows, so IDs, programs and profile associations are preserved. Retry-safe.
+insert into public.departments (name, slug, description, sort_order)
+select v.name,
+       case when exists (select 1 from public.departments d2 where d2.slug = v.nslug) then v.nslug || '-dept' else v.nslug end,
+       v.note,
+       0
+from (
+  values
+    ('Applied Psychology', 'applied psychology', 'applied-psychology', null),
+    ('Arabic', 'arabic', 'arabic', null),
+    ('Biochemistry', 'biochemistry', 'biochemistry', null),
+    ('Biotechnology', 'biotechnology', 'biotechnology', null),
+    ('Botany', 'botany', 'botany', null),
+    ('Business and Information Technology', 'business and information technology', 'business-and-information-technology', null),
+    ('Business Administration', 'business administration', 'business-administration', null),
+    ('Business Education', 'business education', 'business-education', null),
+    ('Chemistry', 'chemistry', 'chemistry', null),
+    ('Clinical Psychology', 'clinical psychology', 'clinical-psychology', null),
+    ('Communication Studies', 'communication studies', 'communication-studies', null),
+    ('Computer Science', 'computer science', 'computer-science', null),
+    ('Data Science', 'data science', 'data-science', null),
+    ('Development Communication', 'development communication', 'development-communication', null),
+    ('Digital Media', 'digital media', 'digital-media', null),
+    ('Environmental Sciences', 'environmental sciences', 'environmental-sciences', null),
+    ('Earth and Environmental Sciences', 'earth and environmental sciences', 'earth-and-environmental-sciences', null),
+    ('Economics', 'economics', 'economics', null),
+    ('Education and Research', 'education and research', 'education-and-research', null),
+    ('English Studies', 'english studies', 'english-studies', null),
+    ('Food Sciences', 'food sciences', 'food-sciences', null),
+    ('French', 'french', 'french', null),
+    ('Gender Studies', 'gender studies', 'gender-studies', 'Associated with Social and Cultural Studies.'),
+    ('Geography', 'geography', 'geography', null),
+    ('Geology', 'geology', 'geology', null),
+    ('Hailey Banking And Finance', 'hailey banking and finance', 'hailey-banking-and-finance', null),
+    ('Hailey College of Commerce', 'hailey college of commerce', 'hailey-college-of-commerce', null),
+    ('Health and Physical Education', 'health and physical education', 'health-and-physical-education', null),
+    ('History and Pakistan Studies', 'history and pakistan studies', 'history-and-pakistan-studies', null),
+    ('Home Economics', 'home economics', 'home-economics', null),
+    ('Information Management', 'information management', 'information-management', null),
+    ('Information Technology', 'information technology', 'information-technology', null),
+    ('Islamic Studies', 'islamic studies', 'islamic-studies', null),
+    ('Journalism Studies', 'journalism studies', 'journalism-studies', null),
+    ('Languages and Linguistics', 'languages and linguistics', 'languages-and-linguistics', null),
+    ('Law', 'law', 'law', null),
+    ('Mathematics', 'mathematics', 'mathematics', null),
+    ('Persian', 'persian', 'persian', null),
+    ('Philosophy', 'philosophy', 'philosophy', null),
+    ('Physics', 'physics', 'physics', null),
+    ('Political Science', 'political science', 'political-science', null),
+    ('Public Relations', 'public relations', 'public-relations', null),
+    ('Quality and Technology Management', 'quality and technology management', 'quality-and-technology-management', null),
+    ('Science Education', 'science education', 'science-education', null),
+    ('Social and Cultural Studies', 'social and cultural studies', 'social-and-cultural-studies', 'Includes Sociology, Criminology and Gender Studies.'),
+    ('Sociology', 'sociology', 'sociology', 'Associated with Social and Cultural Studies.'),
+    ('Criminology', 'criminology', 'criminology', 'Associated with Social and Cultural Studies.'),
+    ('Social Work', 'social work', 'social-work', null),
+    ('Software Engineering', 'software engineering', 'software-engineering', null),
+    ('Solid State Physics', 'solid state physics', 'solid-state-physics', null),
+    ('Special Education', 'special education', 'special-education', null),
+    ('Statistical Sciences', 'statistical sciences', 'statistical-sciences', null),
+    ('Technology Education', 'technology education', 'technology-education', null),
+    ('Urdu Language and Literature', 'urdu language and literature', 'urdu-language-and-literature', null),
+    ('Zoology', 'zoology', 'zoology', null)
+) as v(name, nname, nslug, note)
+where not exists (
+  select 1 from public.departments d
+   where btrim(regexp_replace(regexp_replace(regexp_replace(regexp_replace(lower(d.name), '&', ' and ', 'g'), '[^a-z0-9]+', ' ', 'g'), '\s+', ' ', 'g'), ' ', '')) =
+         replace(v.nname, ' ', '')
+);
+
+-- =====================================================================
+-- 20250101000018_college_place_grant.sql
+-- =====================================================================
+-- Column- and table-level grants for objects introduced in 0016 so API column privileges match a
+-- fresh full install exactly, whichever install path (CLI migrations, install.sql or upgrade bundle)
+-- was used. Idempotent and additive; no RLS or policy is changed.
+grant select (google_place_id) on public.colleges to anon, authenticated;
+grant insert (google_place_id), update (google_place_id) on public.colleges to authenticated;
+grant all on public.college_verification_usage to service_role;
+
 -- record what was applied (so "supabase db push" later sees these migrations as applied)
 create schema if not exists supabase_migrations;
 create table if not exists supabase_migrations.schema_migrations (version text primary key, statements text[], name text);
@@ -2940,7 +3059,10 @@ insert into supabase_migrations.schema_migrations (version, name) values
   ('20250101000012', 'realtime'),
   ('20250101000013', 'hardening'),
   ('20250101000014', 'bootstrap'),
-  ('20250101000015', 'explicit_grants_and_access')
+  ('20250101000015', 'explicit_grants_and_access'),
+  ('20250101000016', 'college_verification'),
+  ('20250101000017', 'sb_departments'),
+  ('20250101000018', 'college_place_grant')
 on conflict (version) do nothing;
 
 commit;
@@ -2948,6 +3070,6 @@ commit;
 -- make the new tables visible to the API immediately
 notify pgrst, 'reload schema';
 
--- Quick check (should return 48 and 0):
+-- Quick check (should return 49 and 0):
 select (select count(*) from pg_tables where schemaname = 'public') as tables,
        (select count(*) from pg_tables where schemaname = 'public' and not rowsecurity) as tables_without_rls;
